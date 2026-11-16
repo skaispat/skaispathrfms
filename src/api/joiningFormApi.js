@@ -61,3 +61,14 @@ export const submitNewJoiningForm = async (payload) => {
   if (error) throw error;
   return data;
 };
+
+// Returns matching joining_form rows that already use this Aadhar number
+export const checkAadharExistsInJoiningForm = async (aadharNo) => {
+  const { data, error } = await supabase
+    .from('joining_form')
+    .select('joining_id')
+    .eq('aadhar_card_number', aadharNo);
+
+  if (error) throw error;
+  return data;
+};

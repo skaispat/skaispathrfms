@@ -52,3 +52,17 @@ export const getAllJoiningForms = async () => {
   if (error) throw error;
   return data;
 };
+
+// Returns joining_form rows using this Aadhar number, excluding the record being edited
+export const checkAadharExistsInJoining = async (aadharNo, excludeJoiningId) => {
+  let query = supabase
+    .from('joining_form')
+    .select('joining_id')
+    .eq('aadhar_card_number', aadharNo);
+
+  if (excludeJoiningId) query = query.neq('joining_id', excludeJoiningId);
+
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+};

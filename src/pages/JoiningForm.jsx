@@ -16,6 +16,7 @@ import toast from 'react-hot-toast';
 import {
   checkEmpIdExistsInUsers,
   checkUsernameExistsInUsers,
+  checkAadharExistsInJoiningForm,
   getLastJoiningId,
   uploadJoiningFormFile,
   submitNewJoiningForm
@@ -51,6 +52,8 @@ const JoiningForm = () => {
   const [usernameError, setUsernameError] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
   const [emailError, setEmailError] = useState('');
+  const [aadharError, setAadharError] = useState('');
+  const [checkingAadhar, setCheckingAadhar] = useState(false);
 
   // Check if already submitted
   useEffect(() => {
@@ -160,6 +163,32 @@ const JoiningForm = () => {
 
     return () => clearTimeout(timer);
   }, [formData.username, currentStep]);
+
+  // Check if Aadhar number is already registered in joining_form
+  useEffect(() => {
+    const aadhar = formData.aadharCardNo;
+    if (!aadhar || aadhar.length !== 12) {
+      setAadharError('');
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setCheckingAadhar(true);
+      try {
+        const data = await checkAadharExistsInJoiningForm(aadhar);
+        setAadharError(data && data.length > 0
+          ? 'This Aadhar Card number is already registered. (यह आधार नंबर पहले से पंजीकृत है)'
+          : '');
+      } catch (err) {
+        console.error('Error checking Aadhar:', err);
+        setAadharError('');
+      } finally {
+        setCheckingAadhar(false);
+      }
+    }, 500); // 500ms debounce
+
+    return () => clearTimeout(timer);
+  }, [formData.aadharCardNo]);
 
   // Auto-generate Joining ID
   useEffect(() => {
@@ -396,7 +425,12 @@ const JoiningForm = () => {
 
     } catch (error) {
       console.error('Submission Error:', error);
-      toast.error(`Submission failed: ${error.message}`, { id: toastId });
+      const msg = getFriendlyDbError(error);
+      if (error?.code === '23505' && error?.message?.includes('aadhar')) {
+        setAadharError('This Aadhar Card number is already registered. (यह आधार नंबर पहले से पंजीकृत है)');
+        setCurrentStep(2);
+      }
+      toast.error(msg, { id: toastId });
     } finally {
       setSubmitting(false);
     }
@@ -479,6 +513,13 @@ const JoiningForm = () => {
     e.preventDefault();
     if (currentStep === 1 && (checkingEmpId || empIdError || checkingUsername || usernameError)) {
       return;
+    }
+    if (currentStep === 2) {
+      if (checkingAadhar) return;
+      if (aadharError) {
+        toast.error('This Aadhar Card number is already registered.');
+        return;
+      }
     }
     if (currentStep < 4) {
       setCurrentStep(prev => prev + 1);
@@ -594,7 +635,7 @@ const JoiningForm = () => {
                         placeholder="Enter full residential address..."
                       ></textarea>
                     </div>
-                    <InputField label="Aadhar Card No. (आधार कार्ड नंबर)" name="aadharCardNo" value={formData.aadharCardNo} onChange={handleInputChange} required placeholder="12 digit number" maxLength={12} />
+                    <InputField label="Aadhar Card No. (आधार कार्ड नंबर)" name="aadharCardNo" value={formData.aadharCardNo} onChange={handleInputChange} required placeholder="12 digit number" maxLength={12} error={aadharError} />
                   </div>
                 </SectionCard>
                 <SectionCard title="Personal Documents" icon={FileText}>
@@ -716,6 +757,18 @@ const JoiningForm = () => {
       </div>
     </div>
   );
+};
+
+// Convert Postgres/Supabase errors into user-friendly messages
+const getFriendlyDbError = (error) => {
+  const message = error?.message || '';
+  if (error?.code === '23505' || message.includes('duplicate key')) {
+    if (message.includes('aadhar')) return 'This Aadhar Card number is already registered. Please check the number or contact HR.';
+    if (message.includes('emp_id')) return 'This Employee ID is already registered.';
+    if (message.includes('username')) return 'This username is already taken. Please choose another.';
+    return 'A record with these details already exists.';
+  }
+  return `Submission failed: ${message}`;
 };
 
 // Reusable UI Components

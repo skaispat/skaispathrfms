@@ -9,8 +9,21 @@ import {
   getLastJoiningFormId,
   uploadJoiningImage,
   upsertJoiningForm,
-  getAllJoiningForms
+  getAllJoiningForms,
+  checkAadharExistsInJoining
 } from '../api/joiningApi';
+
+// Convert Postgres/Supabase errors into user-friendly messages
+const getFriendlyDbError = (error) => {
+  const message = error?.message || '';
+  if (error?.code === '23505' || message.includes('duplicate key')) {
+    if (message.includes('aadhar')) return 'This Aadhar Card number is already registered for another employee.';
+    if (message.includes('emp_id')) return 'This Employee ID is already registered.';
+    if (message.includes('username')) return 'This username is already taken.';
+    return 'A record with these details already exists.';
+  }
+  return `Submission failed: ${message}`;
+};
 
 // --- Shared Components for Form ---
 const SectionCard = ({ title, icon: Icon, children }) => (
@@ -234,6 +247,16 @@ const JoiningForm = ({ existingData, onCancel, onSuccess }) => {
     setSubmitting(true);
     const toastId = toast.loading('Submitting joining form...');
     try {
+      // Block duplicate Aadhar before uploading any files
+      const aadhar = formData.aadharCardNo?.trim();
+      if (aadhar) {
+        const existing = await checkAadharExistsInJoining(aadhar, existingData?.joining_id);
+        if (existing && existing.length > 0) {
+          toast.error(`This Aadhar Card number is already registered (Joining ID: ${existing[0].joining_id}).`, { id: toastId });
+          return;
+        }
+      }
+
       const folder = `joining-docs/${formData.joiningId || 'temp'}`;
 
       const processFile = async (fileOrUrl) => {
@@ -282,7 +305,7 @@ const JoiningForm = ({ existingData, onCancel, onSuccess }) => {
       setIsSubmitted(true);
     } catch (error) {
       console.error('Submission Error:', error);
-      toast.error(`Submission failed: ${error.message}`, { id: toastId });
+      toast.error(getFriendlyDbError(error), { id: toastId });
     } finally {
       setSubmitting(false);
     }

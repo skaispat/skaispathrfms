@@ -173,6 +173,9 @@ const Dashboard = () => {
           if (!isAdmin && user && String(u.emp_id) !== String(user.emp_id)) return;
           if (u.department) uniqueDepts.add(u.department.trim());
 
+          // Late cutoff in minutes: 10:30 for emp 501, 10:10 for everyone else
+          const lateCutoffMins = String(u.emp_id) === '501' ? (10 * 60 + 30) : (10 * 60 + 10);
+
           const todayLogs = todayLogsByUserId[u.emp_id] || [];
           if (todayLogs.length > 0) {
             todayLogs.sort();
@@ -180,10 +183,10 @@ const Dashboard = () => {
             const inTime = firstLog.split('T')[1].substring(0, 5); // HH:MM
 
             const [hr, min] = inTime.split(':').map(Number);
-            const isLate = (hr > 10) || (hr === 10 && min > 10);
+            const isLate = (hr * 60 + min) > lateCutoffMins;
 
             if (isLate) {
-              const lateMins = (hr * 60 + min) - (10 * 60 + 10);
+              const lateMins = (hr * 60 + min) - lateCutoffMins;
               let lateStr = `${lateMins} Min`;
               if (lateMins >= 60) lateStr = `${Math.floor(lateMins / 60)}h ${lateMins % 60}m`;
               lateArr.push({ ...u, inTime, lateStr });
@@ -202,10 +205,10 @@ const Dashboard = () => {
             const firstLog = logs[0];
             const inTime = firstLog.split('T')[1].substring(0, 5);
             const [hr, min] = inTime.split(':').map(Number);
-            const isLate = (hr > 10) || (hr === 10 && min > 10);
+            const isLate = (hr * 60 + min) > lateCutoffMins;
             if (isLate) {
               lateCount++;
-              const lateMins = (hr * 60 + min) - (10 * 60 + 10);
+              const lateMins = (hr * 60 + min) - lateCutoffMins;
               let lateStr = `${lateMins} Min`;
               if (lateMins >= 60) lateStr = `${Math.floor(lateMins / 60)}h ${lateMins % 60}m`;
               lateDetails.push({ date: dateStr, inTime, lateStr });
