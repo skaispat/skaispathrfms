@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { getLeaveRequestInitialData, createLeaveRequestWithLog } from '../api/leaveRequestApi';
 import useAuthStore from '../store/authStore';
 import { sendWhatsappMessageToHod } from "../whatsappMessageSender/whatsappMessageSender.js";
+import { sendWhatsappMessageToHr } from "../whatsappMessageSender/sendWhatsappMessageToHr";
 import { calculateLeaveSplitsDayByDay } from "../utils/leaveCalculations.js";
 
 // Fiscal year helper: April–March
@@ -184,6 +185,16 @@ const LeaveRequest = () => {
       const istDate = new Date(now.getTime() + istOffsetMs);
       const istTimestamp = istDate.toISOString().slice(0, 19).replace('T', ' ');
 
+      // When the employee's HOD is also the HR, skip the HOD stage and
+      // send the request straight to HR (one approval, not two).
+      const isHodSameAsHr = Boolean(
+        hodDetails.id &&
+        hrDetails.id &&
+        hrDetails.id !== 'HR' &&
+        String(hodDetails.id) === String(hrDetails.id)
+      );
+      const hasValidHod = Boolean(hodDetails.id) && !isHodSameAsHr;
+
       const insertData = {
         timestamp: istTimestamp,
         created_at: istTimestamp,
@@ -192,7 +203,7 @@ const LeaveRequest = () => {
         leave_date_start: formData.fromDate,
         leave_date_end: formData.toDate,
         remarks: formData.reason,
-        status: (hodDetails.id === null) ? 'Pending HR' : 'Pending HOD',
+        status: hasValidHod ? 'Pending HOD' : 'Pending HR',
         leave_type: formData.leaveType,
         hod_name: hodDetails.name === 'Not Assigned' ? null : hodDetails.name,
         // Read from the live users row — the persisted login copy can be stale
@@ -216,7 +227,7 @@ const LeaveRequest = () => {
       const data = await createLeaveRequestWithLog(insertData, logData);
 
       if (data && data[0]) {
-        if (hodDetails.id && hodDetails.phone_number) {
+        if (hasValidHod && hodDetails.phone_number) {
           const totalDays = calculateDays(formData.fromDate, formData.toDate);
           await sendWhatsappMessageToHod({
             employeId: hodDetails.id,
@@ -232,6 +243,23 @@ const LeaveRequest = () => {
             reason: formData.reason,
             who: "hod",
           });
+        } else if (isHodSameAsHr) {
+          try {
+            await sendWhatsappMessageToHr({
+              employeId: user.emp_id,
+              empId: user.emp_id,
+              tableid: data[0].id,
+              employeeName: user.full_name || user.Name,
+              department: userData?.department || userData?.designation || user.department || user.designation,
+              leaveType: formData.leaveType,
+              fromDate: formData.fromDate,
+              toDate: formData.toDate,
+              totalDays: calculateDays(formData.fromDate, formData.toDate),
+              reason: formData.reason,
+            });
+          } catch (hrErr) {
+            console.error('WhatsApp notification to HR failed:', hrErr);
+          }
         }
       }
 

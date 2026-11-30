@@ -5,7 +5,7 @@ import { supabase } from '../supabaseClient';
 // and the employee's own HOD is never returned, so hr_id never gets an HOD id.
 // The emp_id sort keeps the pick deterministic across requests.
 export const getActiveHr = async (excludeEmpId) => {
-  const findHr = async (applyMatch) => {
+  const findHr = async (applyMatch, exclude) => {
     let query = applyMatch(
       supabase
         .from('users')
@@ -13,7 +13,7 @@ export const getActiveHr = async (excludeEmpId) => {
         .eq('is_active', true)
         .not('emp_id', 'is', null)
     );
-    if (excludeEmpId) query = query.neq('emp_id', excludeEmpId);
+    if (exclude) query = query.neq('emp_id', exclude);
 
     const { data } = await query
       .order('is_hod', { ascending: true, nullsFirst: true })
@@ -23,9 +23,17 @@ export const getActiveHr = async (excludeEmpId) => {
     return data;
   };
 
+  const byRole = (q) => q.ilike('role', 'hr');
+  const byDept = (q) => q.ilike('department', 'hr');
+
+  // Prefer an HR who is not the employee's own HOD. If the HOD is the only
+  // active HR, return them anyway; callers detect hr_id === hod_id and route
+  // the request straight to HR ("HOD is same as HR").
   const hr =
-    (await findHr((q) => q.ilike('role', 'hr'))) ||
-    (await findHr((q) => q.eq('department', 'HR')));
+    (await findHr(byRole, excludeEmpId)) ||
+    (await findHr(byDept, excludeEmpId)) ||
+    (excludeEmpId ? await findHr(byRole, null) : null) ||
+    (excludeEmpId ? await findHr(byDept, null) : null);
 
   if (!hr) return null;
   return {
