@@ -117,9 +117,16 @@ const Dashboard = () => {
         const sixMonthsAgo = new Date(today.getFullYear(), today.getMonth() - 5, 1).toISOString();
 
         // 1. Fetch Users Data (Active & Total)
-        const usersData = await getDashboardUsers();
+        // Each section below is fetched in its own try/catch so one failing source
+        // (e.g. the biometric API) never blocks the others from rendering.
+        let usersData = [];
+        try {
+          usersData = (await getDashboardUsers()) || [];
+        } catch (usersError) {
+          console.error("Users fetch failed:", usersError);
+        }
 
-        setUsersData(usersData || []);
+        setUsersData(usersData);
 
         const total = usersData.length;
         const active = usersData.filter(u => u.is_active).length;
@@ -131,108 +138,124 @@ const Dashboard = () => {
         const depts = getDistribution(usersData.filter(u => u.is_active), 'department');
         setDepartmentData(depts);
 
-        // Fetch Biometric API for current month
-        const y = today.getFullYear();
-        const m = String(today.getMonth() + 1).padStart(2, '0');
-        const d = String(today.getDate()).padStart(2, '0');
-        const todayStr = `${y}-${m}-${d}`;
-        const firstDayStr = `${y}-${m}-01`;
+        // Attendance section (biometric) — isolated so it never blocks other sections
+        try {
+          // Fetch Biometric API for current month
+          const y = today.getFullYear();
+          const m = String(today.getMonth() + 1).padStart(2, '0');
+          const d = String(today.getDate()).padStart(2, '0');
+          const todayStr = `${y}-${m}-${d}`;
+          const firstDayStr = `${y}-${m}-01`;
 
-        const response = await fetch(`${import.meta.env.VITE_BIOMETRIC_API_URL}&FromDate=${firstDayStr}&ToDate=${todayStr}`);
-        const apiData = await response.json();
+          // Isolated so a biometric API failure doesn't block the rest of the dashboard (events, leaves, etc.)
+          let apiData = [];
+          try {
+            const response = await fetch(`${import.meta.env.VITE_BIOMETRIC_API_URL}&FromDate=${firstDayStr}&ToDate=${todayStr}`);
+            apiData = await response.json();
+          } catch (biometricError) {
+            console.error("Biometric API fetch failed:", biometricError);
+          }
 
-        const groupedApiData = {};
-        const todayLogsByUserId = {};
+          const groupedApiData = {};
+          const todayLogsByUserId = {};
 
-        if (Array.isArray(apiData)) {
-          apiData.forEach((log) => {
-            if (!log.LogDate) return;
-            const logDateOnly = log.LogDate.split('T')[0];
+          if (Array.isArray(apiData)) {
+            apiData.forEach((log) => {
+              if (!log.LogDate) return;
+              const logDateOnly = log.LogDate.split('T')[0];
 
-            // For monthly tracking
-            if (!groupedApiData[log.UserId]) groupedApiData[log.UserId] = {};
-            if (!groupedApiData[log.UserId][logDateOnly]) {
-              groupedApiData[log.UserId][logDateOnly] = [];
+              // For monthly tracking
+              if (!groupedApiData[log.UserId]) groupedApiData[log.UserId] = {};
+              if (!groupedApiData[log.UserId][logDateOnly]) {
+                groupedApiData[log.UserId][logDateOnly] = [];
+              }
+              groupedApiData[log.UserId][logDateOnly].push(log.LogDate);
+
+              // For today's tracking
+              if (logDateOnly === todayStr) {
+                if (!todayLogsByUserId[log.UserId]) todayLogsByUserId[log.UserId] = [];
+                todayLogsByUserId[log.UserId].push(log.LogDate);
+              }
+            });
+          }
+
+          const presentArr = [];
+          const lateArr = [];
+          const frequentLateArr = [];
+          const uniqueDepts = new Set();
+
+          usersData.filter(u => u.is_active).forEach(u => {
+            if (!isAdmin && user && String(u.emp_id) !== String(user.emp_id)) return;
+            if (u.department) uniqueDepts.add(u.department.trim());
+
+            // Late cutoff in minutes: 10:30 for emp 501, 10:10 for everyone else
+            const lateCutoffMins = String(u.emp_id) === '501' ? (10 * 60 + 30) : (10 * 60 + 10);
+
+            const todayLogs = todayLogsByUserId[u.emp_id] || [];
+            if (todayLogs.length > 0) {
+              todayLogs.sort();
+              const firstLog = todayLogs[0];
+              const inTime = firstLog.split('T')[1].substring(0, 5); // HH:MM
+
+              const [hr, min] = inTime.split(':').map(Number);
+              const isLate = (hr * 60 + min) > lateCutoffMins;
+
+              if (isLate) {
+                const lateMins = (hr * 60 + min) - lateCutoffMins;
+                let lateStr = `${lateMins} Min`;
+                if (lateMins >= 60) lateStr = `${Math.floor(lateMins / 60)}h ${lateMins % 60}m`;
+                lateArr.push({ ...u, inTime, lateStr });
+              } else {
+                presentArr.push({ ...u, inTime });
+              }
             }
-            groupedApiData[log.UserId][logDateOnly].push(log.LogDate);
 
-            // For today's tracking
-            if (logDateOnly === todayStr) {
-              if (!todayLogsByUserId[log.UserId]) todayLogsByUserId[log.UserId] = [];
-              todayLogsByUserId[log.UserId].push(log.LogDate);
+            // Frequent late logic
+            const monthLogs = groupedApiData[u.emp_id] || {};
+            let lateCount = 0;
+            let lateDetails = [];
+            Object.keys(monthLogs).forEach(dateStr => {
+              const logs = monthLogs[dateStr];
+              logs.sort();
+              const firstLog = logs[0];
+              const inTime = firstLog.split('T')[1].substring(0, 5);
+              const [hr, min] = inTime.split(':').map(Number);
+              const isLate = (hr * 60 + min) > lateCutoffMins;
+              if (isLate) {
+                lateCount++;
+                const lateMins = (hr * 60 + min) - lateCutoffMins;
+                let lateStr = `${lateMins} Min`;
+                if (lateMins >= 60) lateStr = `${Math.floor(lateMins / 60)}h ${lateMins % 60}m`;
+                lateDetails.push({ date: dateStr, inTime, lateStr });
+              }
+            });
+
+            if (lateCount > 2) {
+              lateDetails.sort((a, b) => new Date(b.date) - new Date(a.date));
+              frequentLateArr.push({ ...u, lateCount, lateDetails });
             }
           });
+
+          presentArr.sort((a, b) => a.inTime.localeCompare(b.inTime));
+          lateArr.sort((a, b) => b.inTime.localeCompare(a.inTime));
+          frequentLateArr.sort((a, b) => b.lateCount - a.lateCount);
+
+          setPresentList(presentArr);
+          setLateList(lateArr);
+          setFrequentLateList(frequentLateArr);
+          setDepartments([...uniqueDepts].sort());
+        } catch (attendanceError) {
+          console.error("Attendance processing failed:", attendanceError);
         }
-
-        const presentArr = [];
-        const lateArr = [];
-        const frequentLateArr = [];
-        const uniqueDepts = new Set();
-
-        usersData.filter(u => u.is_active).forEach(u => {
-          if (!isAdmin && user && String(u.emp_id) !== String(user.emp_id)) return;
-          if (u.department) uniqueDepts.add(u.department.trim());
-
-          // Late cutoff in minutes: 10:30 for emp 501, 10:10 for everyone else
-          const lateCutoffMins = String(u.emp_id) === '501' ? (10 * 60 + 30) : (10 * 60 + 10);
-
-          const todayLogs = todayLogsByUserId[u.emp_id] || [];
-          if (todayLogs.length > 0) {
-            todayLogs.sort();
-            const firstLog = todayLogs[0];
-            const inTime = firstLog.split('T')[1].substring(0, 5); // HH:MM
-
-            const [hr, min] = inTime.split(':').map(Number);
-            const isLate = (hr * 60 + min) > lateCutoffMins;
-
-            if (isLate) {
-              const lateMins = (hr * 60 + min) - lateCutoffMins;
-              let lateStr = `${lateMins} Min`;
-              if (lateMins >= 60) lateStr = `${Math.floor(lateMins / 60)}h ${lateMins % 60}m`;
-              lateArr.push({ ...u, inTime, lateStr });
-            } else {
-              presentArr.push({ ...u, inTime });
-            }
-          }
-
-          // Frequent late logic
-          const monthLogs = groupedApiData[u.emp_id] || {};
-          let lateCount = 0;
-          let lateDetails = [];
-          Object.keys(monthLogs).forEach(dateStr => {
-            const logs = monthLogs[dateStr];
-            logs.sort();
-            const firstLog = logs[0];
-            const inTime = firstLog.split('T')[1].substring(0, 5);
-            const [hr, min] = inTime.split(':').map(Number);
-            const isLate = (hr * 60 + min) > lateCutoffMins;
-            if (isLate) {
-              lateCount++;
-              const lateMins = (hr * 60 + min) - lateCutoffMins;
-              let lateStr = `${lateMins} Min`;
-              if (lateMins >= 60) lateStr = `${Math.floor(lateMins / 60)}h ${lateMins % 60}m`;
-              lateDetails.push({ date: dateStr, inTime, lateStr });
-            }
-          });
-
-          if (lateCount > 2) {
-            lateDetails.sort((a, b) => new Date(b.date) - new Date(a.date));
-            frequentLateArr.push({ ...u, lateCount, lateDetails });
-          }
-        });
-
-        presentArr.sort((a, b) => a.inTime.localeCompare(b.inTime));
-        lateArr.sort((a, b) => b.inTime.localeCompare(a.inTime));
-        frequentLateArr.sort((a, b) => b.lateCount - a.lateCount);
-
-        setPresentList(presentArr);
-        setLateList(lateArr);
-        setFrequentLateList(frequentLateArr);
-        setDepartments([...uniqueDepts].sort());
 
 
         // 2. Fetch Employee Leaving Data
-        const leavingData = await getDashboardEmployeeLeaving();
+        let leavingData = [];
+        try {
+          leavingData = (await getDashboardEmployeeLeaving()) || [];
+        } catch (leavingError) {
+          console.error("Employee leaving fetch failed:", leavingError);
+        }
 
         const currentMonthLeaves = leavingData.filter(l => {
           const d = l.actual_date || l.date_of_leaving;
@@ -277,26 +300,34 @@ const Dashboard = () => {
 
 
         // 4. Fetch Recent Operational Data
-        const { leavesRes, gatepassRes, applicantsRes, birthdaysRes } = await getDashboardOperationalData(isAdmin, user);
+        try {
+          const { leavesRes, gatepassRes, applicantsRes, birthdaysRes } = await getDashboardOperationalData(isAdmin, user);
 
-        if (leavesRes.error) console.error(leavesRes.error);
-        else setRecentLeaves(leavesRes.data || []);
+          if (leavesRes.error) console.error(leavesRes.error);
+          else setRecentLeaves(leavesRes.data || []);
 
-        if (gatepassRes.error) console.error(gatepassRes.error);
-        else setRecentGatepasses(gatepassRes.data || []);
+          if (gatepassRes.error) console.error(gatepassRes.error);
+          else setRecentGatepasses(gatepassRes.data || []);
 
-        if (applicantsRes.error) console.error(applicantsRes.error);
-        else setRecentApplicants(applicantsRes.data || []);
+          if (applicantsRes.error) console.error(applicantsRes.error);
+          else setRecentApplicants(applicantsRes.data || []);
 
-        if (birthdaysRes.error) console.error(birthdaysRes.error);
-        else setBirthdayRecords(birthdaysRes.data || []);
+          if (birthdaysRes.error) console.error(birthdaysRes.error);
+          else setBirthdayRecords(birthdaysRes.data || []);
+        } catch (operationalError) {
+          console.error("Operational data fetch failed:", operationalError);
+        }
 
         // 6. Fetch Recent Job Vacancies
-        const jobsWithCounts = await getDashboardRecentVacancies();
-        setVacancies(jobsWithCounts);
+        try {
+          const jobsWithCounts = await getDashboardRecentVacancies();
+          setVacancies(jobsWithCounts || []);
+        } catch (vacanciesError) {
+          console.error("Vacancies fetch failed:", vacanciesError);
+        }
 
       } catch (error) {
-        // console.error("Error fetching dashboard data:", error);
+        console.error("Error fetching dashboard data:", error);
       } finally {
         setLoading(false);
       }

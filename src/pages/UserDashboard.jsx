@@ -78,88 +78,97 @@ const UserDashboard = () => {
         const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1).toISOString();
         const sixMonthsAgo = new Date(today.getFullYear(), today.getMonth() - 5, 1).toISOString();
 
-        const {
-          usersData: fetchedUsers,
-          balanceData,
-          quotaData,
-          leavesData,
-          gatepassData,
-          birthdaysData
-        } = await getUserDashboardInitialData(user, getFiscalYear(), firstDayOfMonth);
+        // 1. Supabase data (leaves, gate passes, events, balances) — set immediately,
+        //    independent of the biometric API.
+        try {
+          const {
+            usersData: fetchedUsers,
+            balanceData,
+            quotaData,
+            leavesData,
+            gatepassData,
+            birthdaysData
+          } = await getUserDashboardInitialData(user, getFiscalYear(), firstDayOfMonth);
 
-        setUsersData(fetchedUsers);
+          setUsersData(fetchedUsers || []);
+          setRecentLeaves(leavesData || []);
+          setRecentGatepasses(gatepassData || []);
+          setBirthdayRecords(birthdaysData || []);
 
-        // Fetch Biometric API for this month
-        const y = today.getFullYear();
-        const m = String(today.getMonth() + 1).padStart(2, '0');
-        const d = String(today.getDate()).padStart(2, '0');
-        const todayStr = `${y}-${m}-${d}`;
-        const firstDayStr = `${y}-${m}-01`;
-        const response = await fetch(`${import.meta.env.VITE_BIOMETRIC_API_URL}&FromDate=${firstDayStr}&ToDate=${todayStr}`);
-        const apiData = await response.json();
+          const carriedForwardEL = quotaData?.carried_forward_el || 0;
 
-        const myLogs = {};
-        if (Array.isArray(apiData) && user) {
-          apiData.forEach((log) => {
-            if (String(log.UserId) === String(user.emp_id) && log.LogDate) {
-              const logDateOnly = log.LogDate.split('T')[0];
-              if (!myLogs[logDateOnly]) {
-                myLogs[logDateOnly] = [];
+          if (balanceData) {
+            setLeaveBalances({
+              casual: {
+                total: 12,
+                used: 12 - (balanceData.casual_leave_remaining ?? 12),
+                remaining: balanceData.casual_leave_remaining ?? 12
+              },
+              earned: {
+                total: 24,
+                used: 24 - (balanceData.earned_leave_remaining ?? 24),
+                remaining: (balanceData.earned_leave_remaining ?? 24) + carriedForwardEL,
+                actualRemaining: balanceData.earned_leave_remaining ?? 24,
+                carriedForward: carriedForwardEL
+              },
+              unpaid: { used: balanceData.unpaid_leave_total_taken ?? 0 }
+            });
+          }
+        } catch (dataError) {
+          console.error("Dashboard data fetch failed:", dataError);
+        }
+
+        // 2. Biometric attendance (my lates) — isolated so a failure here never blocks other sections
+        try {
+          const y = today.getFullYear();
+          const m = String(today.getMonth() + 1).padStart(2, '0');
+          const d = String(today.getDate()).padStart(2, '0');
+          const todayStr = `${y}-${m}-${d}`;
+          const firstDayStr = `${y}-${m}-01`;
+          const response = await fetch(`${import.meta.env.VITE_BIOMETRIC_API_URL}&FromDate=${firstDayStr}&ToDate=${todayStr}`);
+          const apiData = await response.json();
+
+          const myLogs = {};
+          if (Array.isArray(apiData) && user) {
+            apiData.forEach((log) => {
+              if (String(log.UserId) === String(user.emp_id) && log.LogDate) {
+                const logDateOnly = log.LogDate.split('T')[0];
+                if (!myLogs[logDateOnly]) {
+                  myLogs[logDateOnly] = [];
+                }
+                myLogs[logDateOnly].push(log.LogDate);
               }
-              myLogs[logDateOnly].push(log.LogDate);
+            });
+          }
+
+          let myLateCount = 0;
+          let myLateDetails = [];
+          Object.keys(myLogs).forEach(dateStr => {
+            const logs = myLogs[dateStr];
+            logs.sort();
+            const firstLog = logs[0];
+            const inTime = firstLog.split('T')[1].substring(0, 5); // HH:MM
+
+            const [hr, min] = inTime.split(':').map(Number);
+            const isLate = (hr > 10) || (hr === 10 && min > 10);
+
+            if (isLate) {
+              myLateCount++;
+              const lateMins = (hr * 60 + min) - (10 * 60 + 10);
+              let lateStr = `${lateMins} Min`;
+              if (lateMins >= 60) lateStr = `${Math.floor(lateMins / 60)}h ${lateMins % 60}m`;
+              myLateDetails.push({ date: dateStr, inTime, lateStr });
             }
           });
+
+          myLateDetails.sort((a, b) => new Date(b.date) - new Date(a.date));
+          setMyLates({ count: myLateCount, details: myLateDetails });
+        } catch (biometricError) {
+          console.error("Biometric API fetch failed:", biometricError);
         }
-
-        let myLateCount = 0;
-        let myLateDetails = [];
-        Object.keys(myLogs).forEach(dateStr => {
-          const logs = myLogs[dateStr];
-          logs.sort();
-          const firstLog = logs[0];
-          const inTime = firstLog.split('T')[1].substring(0, 5); // HH:MM
-
-          const [hr, min] = inTime.split(':').map(Number);
-          const isLate = (hr > 10) || (hr === 10 && min > 10);
-
-          if (isLate) {
-            myLateCount++;
-            const lateMins = (hr * 60 + min) - (10 * 60 + 10);
-            let lateStr = `${lateMins} Min`;
-            if (lateMins >= 60) lateStr = `${Math.floor(lateMins / 60)}h ${lateMins % 60}m`;
-            myLateDetails.push({ date: dateStr, inTime, lateStr });
-          }
-        });
-
-        myLateDetails.sort((a, b) => new Date(b.date) - new Date(a.date));
-        setMyLates({ count: myLateCount, details: myLateDetails });
-
-        const carriedForwardEL = quotaData?.carried_forward_el || 0;
-
-        if (balanceData) {
-          setLeaveBalances({
-            casual: {
-              total: 12,
-              used: 12 - (balanceData.casual_leave_remaining ?? 12),
-              remaining: balanceData.casual_leave_remaining ?? 12
-            },
-            earned: {
-              total: 24,
-              used: 24 - (balanceData.earned_leave_remaining ?? 24),
-              remaining: (balanceData.earned_leave_remaining ?? 24) + carriedForwardEL,
-              actualRemaining: balanceData.earned_leave_remaining ?? 24,
-              carriedForward: carriedForwardEL
-            },
-            unpaid: { used: balanceData.unpaid_leave_total_taken ?? 0 }
-          });
-        }
-
-        setRecentLeaves(leavesData);
-        setRecentGatepasses(gatepassData);
-        setBirthdayRecords(birthdaysData);
 
       } catch (error) {
-        // console.error("Error fetching dashboard data:", error);
+        console.error("Error fetching dashboard data:", error);
       } finally {
         setLoading(false);
       }
