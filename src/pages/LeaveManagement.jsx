@@ -589,6 +589,7 @@ const LeaveManagement = () => {
         casual: leave.casual || 0,
         earned: leave.earned || 0,
         unpaid: leave.unpaid || 0,
+        cfUsed: leave.cf_el_used || 0,
       };
     });
   };
@@ -2680,10 +2681,11 @@ const LeaveManagement = () => {
                     ) : (
                       <div className="flex flex-col">
                         <span className="font-medium text-slate-700">{item.leaveType}</span>
-                        {(item.casual > 0 || item.earned > 0 || item.unpaid > 0) && (
+                        {(item.casual > 0 || item.earned > 0 || item.unpaid > 0 || item.cfUsed > 0) && (
                           <div className="flex gap-1.5 mt-1">
                             {item.casual > 0 && <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-600 rounded text-[10px] font-bold">CL: {item.casual}</span>}
                             {item.earned > 0 && <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-600 rounded text-[10px] font-bold">EL: {item.earned}</span>}
+                            {item.cfUsed > 0 && <span className="px-1.5 py-0.5 bg-purple-50 text-purple-600 rounded text-[10px] font-bold">CF: {item.cfUsed}</span>}
                             {item.unpaid > 0 && <span className="px-1.5 py-0.5 bg-rose-50 text-rose-600 rounded text-[10px] font-bold">LOP: {item.unpaid}</span>}
                           </div>
                         )}
@@ -2806,10 +2808,11 @@ const LeaveManagement = () => {
                     <span className="font-medium text-slate-500">Type:</span>
                     <span className="font-semibold text-slate-800">{item.leaveType}</span>
                   </div>
-                  {(item.casual > 0 || item.earned > 0 || item.unpaid > 0) && (
+                  {(item.casual > 0 || item.earned > 0 || item.unpaid > 0 || item.cfUsed > 0) && (
                     <div className="flex gap-1.5 mt-1">
                       {item.casual > 0 && <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-600 rounded text-[10px] font-bold">CL: {item.casual}</span>}
                       {item.earned > 0 && <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-600 rounded text-[10px] font-bold">EL: {item.earned}</span>}
+                      {item.cfUsed > 0 && <span className="px-1.5 py-0.5 bg-purple-50 text-purple-600 rounded text-[10px] font-bold">CF: {item.cfUsed}</span>}
                       {item.unpaid > 0 && <span className="px-1.5 py-0.5 bg-rose-50 text-rose-600 rounded text-[10px] font-bold">LOP: {item.unpaid}</span>}
                     </div>
                   )}

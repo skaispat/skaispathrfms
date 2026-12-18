@@ -7,11 +7,20 @@ export const getTotalLeaveDetailsData = async (fiscalYear) => {
     .order("full_name");
   if (userError) throw userError;
 
-  const { data: leaveData, error: leaveError } = await supabase
-    .from("leave_management")
-    .select("*")
-    .order("leave_date_start", { ascending: false });
-  if (leaveError) throw leaveError;
+  // Supabase caps a single response at 1000 rows by default, so page through everything.
+  const leaveData = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data: page, error: leaveError } = await supabase
+      .from("leave_management")
+      .select("*")
+      .order("leave_date_start", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (leaveError) throw leaveError;
+    leaveData.push(...(page || []));
+    if (!page || page.length < PAGE) break;
+  }
 
   const { data: quotaData, error: quotaError } = await supabase
     .from("yearly_quota")

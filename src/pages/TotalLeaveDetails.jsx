@@ -56,10 +56,21 @@ const TotalLeaveDetails = () => {
     const rangeStart = dayjs(startDate);
     const rangeEnd = dayjs(endDate);
 
+    // Records can carry a stale/mismatched emp_id (case, spaces, or only employee_name matches),
+    // so resolve each one to a user by emp_id first, then by name.
+    const norm = (v) => String(v ?? "").trim().toLowerCase();
+    const idMap = {};
+    const nameMap = {};
+    users.forEach(u => {
+      idMap[norm(u.emp_id)] = u.emp_id;
+      if (u.full_name) nameMap[norm(u.full_name)] = u.emp_id;
+    });
+
     leaves.forEach(record => {
-      const empId = record.emp_id;
+      const empId = idMap[norm(record.emp_id)] ?? nameMap[norm(record.employee_name)];
+      if (empId === undefined) return;
       const start = dayjs(record.leave_date_start);
-      const end = dayjs(record.leave_date_end);
+      const end = record.leave_date_end ? dayjs(record.leave_date_end) : start;
 
       const overlapStart = start.isAfter(rangeStart) ? start : rangeStart;
       const overlapEnd = end.isBefore(rangeEnd) ? end : rangeEnd;
@@ -86,7 +97,7 @@ const TotalLeaveDetails = () => {
       }
     });
     return summary;
-  }, [leaves, startDate, endDate]);
+  }, [leaves, users, startDate, endDate]);
 
   const filteredUsers = users.filter((u) => {
     if (u.emp_id?.toLowerCase() === "admin" || u.full_name?.toLowerCase() === "admin") return false;
@@ -100,19 +111,14 @@ const TotalLeaveDetails = () => {
 
     // Filter out users who haven't taken any leave in the selected range
     const data = processedData[u.emp_id];
-    return data && (
-      (data.el || 0) > 0 ||
-      (data.cl || 0) > 0 ||
-      (data.unpaid || 0) > 0
-    );
+    // Show anyone with at least one leave record in range (incl. rejected / 0-day-count ones)
+    return !!data && data.records.length > 0;
   });
 
   const exportToExcel = () => {
     const exportData = [];
     filteredUsers.forEach((user) => {
       const data = processedData[user.emp_id] || { el: 0, cl: 0, unpaid: 0, records: [] };
-      if ((data.el || 0) === 0 && (data.cl || 0) === 0 && (data.unpaid || 0) === 0) return;
-
       const q = quotas[user.emp_id] || {};
       const carriedEL = q.carried_forward_el || 0;
       const remEL = 24 - (q.earned_leave_used || 0);
